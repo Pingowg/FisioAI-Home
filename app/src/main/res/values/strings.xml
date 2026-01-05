@@ -1,0 +1,12 @@
+<resources>
+
+    <string name="app_name">FisioAI Home</string>
+
+    <!-- Texto do contador de agachamentos -->
+    <string name="squat_count">Agachamentos: %1$d</string>
+
+    <!-- Botões -->
+    <string name="end_session">Encerrar sessão</string>
+    <string name="open_history">Histórico</string>
+
+</resources>
