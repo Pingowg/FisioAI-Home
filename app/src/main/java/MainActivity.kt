@@ -18,6 +18,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.example.fisioaihome.data.AppDatabase
 import com.example.fisioaihome.data.SessionEntity
 import com.google.android.material.floatingactionbutton.FloatingActionButton
@@ -25,7 +26,6 @@ import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.util.concurrent.ExecutorService
@@ -48,11 +48,11 @@ class MainActivity : AppCompatActivity() {
 
     private val toneGenerator = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 100)
 
-    private var movementCount = 0
+    private var moveCount = 0
     private var isDown = false
     private var sessionStartTime = 0L
 
-    private var isCameraActive = false
+    // ===================== LIFECYCLE =====================
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,26 +70,24 @@ class MainActivity : AppCompatActivity() {
         tvStatus.text = "Movimentos: 0"
         sessionStartTime = System.currentTimeMillis()
 
+        cameraExecutor = Executors.newSingleThreadExecutor()
+        setupPoseLandmarker()
+
         btnReset.setOnClickListener {
             salvarSessao()
             resetarSessao()
         }
 
         btnEndSession.setOnClickListener {
-            encerrarSessao()
+            salvarSessao()
+            resetarSessao()
         }
 
         btnHistory.setOnClickListener {
-            encerrarCamera()
             startActivity(Intent(this, HistoryActivity::class.java))
         }
 
-        cameraExecutor = Executors.newSingleThreadExecutor()
-
-        if (hasCameraPermission()) {
-            setupPoseLandmarker()
-            startCamera()
-        } else {
+        if (!hasCameraPermission()) {
             ActivityCompat.requestPermissions(
                 this,
                 arrayOf(Manifest.permission.CAMERA),
@@ -98,63 +96,32 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== MEDIAPIPE ====================
-
-    private fun setupPoseLandmarker() {
-        val baseOptions = BaseOptions.builder()
-            .setModelAssetPath("pose_landmarker_lite.task")
-            .build()
-
-        val options = PoseLandmarker.PoseLandmarkerOptions.builder()
-            .setBaseOptions(baseOptions)
-            .setRunningMode(RunningMode.LIVE_STREAM)
-            .setResultListener { result, _ ->
-                runOnUiThread {
-                    poseOverlayView.setResults(result, true)
-
-                    if (result.landmarks().isNotEmpty()) {
-                        val lm = result.landmarks()[0]
-
-                        val angle = calculateAngle(
-                            lm[24].x(), lm[24].y(),
-                            lm[26].x(), lm[26].y(),
-                            lm[28].x(), lm[28].y()
-                        )
-
-                        if (angle < 110) {
-                            isDown = true
-                            btnReset.visibility = View.INVISIBLE
-                        }
-
-                        if (isDown && angle > 150) {
-                            movementCount++
-                            isDown = false
-                            tvStatus.text = "Movimentos: $movementCount"
-
-                            toneGenerator.startTone(
-                                ToneGenerator.TONE_PROP_BEEP,
-                                150
-                            )
-
-                            btnReset.visibility = View.VISIBLE
-                        }
-                    }
-                }
-            }
-            .build()
-
-        poseLandmarker = PoseLandmarker.createFromOptions(this, options)
+    override fun onStart() {
+        super.onStart()
+        if (hasCameraPermission()) {
+            startCamera()
+        }
     }
 
-    // ==================== CÂMERA ====================
+    override fun onStop() {
+        super.onStop()
+        cameraProvider?.unbindAll()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        cameraExecutor.shutdown()
+        poseLandmarker?.close()
+        toneGenerator.release()
+    }
+
+    // ===================== CAMERA =====================
 
     private fun startCamera() {
-        isCameraActive = true
-
         val providerFuture = ProcessCameraProvider.getInstance(this)
 
         providerFuture.addListener({
-            if (!isCameraActive || isDestroyed || isFinishing) return@addListener
+            if (isDestroyed || isFinishing) return@addListener
 
             cameraProvider = providerFuture.get()
 
@@ -168,17 +135,14 @@ class MainActivity : AppCompatActivity() {
                 .build()
 
             analysis.setAnalyzer(cameraExecutor) { imageProxy ->
-                if (!isCameraActive) {
-                    imageProxy.close()
-                    return@setAnalyzer
-                }
-
                 val bitmap = imageProxy.toBitmap()
-                val rotation = imageProxy.imageInfo.rotationDegrees
-                val rotatedBitmap = rotateBitmap(bitmap, rotation)
+                val rotated = rotateBitmap(bitmap, imageProxy.imageInfo.rotationDegrees)
+                val mpImage = BitmapImageBuilder(rotated).build()
 
-                val mpImage = BitmapImageBuilder(rotatedBitmap).build()
-                poseLandmarker?.detectAsync(mpImage, System.currentTimeMillis())
+                poseLandmarker?.detectAsync(
+                    mpImage,
+                    System.currentTimeMillis()
+                )
 
                 imageProxy.close()
             }
@@ -194,54 +158,77 @@ class MainActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    private fun encerrarCamera() {
-        isCameraActive = false
-        cameraProvider?.unbindAll()
+    // ===================== MEDIAPIPE =====================
+
+    private fun setupPoseLandmarker() {
+        val options = PoseLandmarker.PoseLandmarkerOptions.builder()
+            .setBaseOptions(
+                BaseOptions.builder()
+                    .setModelAssetPath("pose_landmarker_lite.task")
+                    .build()
+            )
+            .setRunningMode(RunningMode.LIVE_STREAM)
+            .setResultListener { result, _ ->
+                runOnUiThread {
+                    poseOverlayView.setResults(result, true)
+
+                    if (result.landmarks().isNotEmpty()) {
+                        val lm = result.landmarks()[0]
+
+                        val angle = calculateAngle(
+                            lm[24].x(), lm[24].y(),
+                            lm[26].x(), lm[26].y(),
+                            lm[28].x(), lm[28].y()
+                        )
+
+                        if (angle < 110) isDown = true
+
+                        if (isDown && angle > 150) {
+                            moveCount++
+                            isDown = false
+                            tvStatus.text = "Movimentos: $moveCount"
+                            toneGenerator.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+                        }
+                    }
+                }
+            }
+            .build()
+
+        poseLandmarker = PoseLandmarker.createFromOptions(this, options)
     }
 
-    // ==================== SESSÃO ====================
+    // ===================== SESSÃO =====================
 
     private fun salvarSessao() {
-        val durationSeconds =
-            (System.currentTimeMillis() - sessionStartTime) / 1000
+        if (moveCount == 0) return
 
         val session = SessionEntity(
-            reps = movementCount,
-            durationSeconds = durationSeconds,
+            reps = moveCount,
+            durationSeconds = ((System.currentTimeMillis() - sessionStartTime) / 1000),
             timestamp = System.currentTimeMillis()
         )
 
-        CoroutineScope(Dispatchers.IO).launch {
+        lifecycleScope.launch(Dispatchers.IO) {
             AppDatabase.getDatabase(this@MainActivity)
                 .sessionDao()
                 .insert(session)
         }
     }
 
-    private fun encerrarSessao() {
-        salvarSessao()
-        encerrarCamera()
-        finish()
-    }
-
     private fun resetarSessao() {
-        movementCount = 0
+        moveCount = 0
         isDown = false
         sessionStartTime = System.currentTimeMillis()
         tvStatus.text = "Movimentos: 0"
     }
 
-    // ==================== UTIL ====================
+    // ===================== UTIL =====================
 
     private fun rotateBitmap(bitmap: Bitmap, rotation: Int): Bitmap {
         if (rotation == 0) return bitmap
         val matrix = Matrix()
         matrix.postRotate(rotation.toFloat())
-        return Bitmap.createBitmap(
-            bitmap, 0, 0,
-            bitmap.width, bitmap.height,
-            matrix, true
-        )
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
     }
 
     private fun calculateAngle(
@@ -253,9 +240,8 @@ class MainActivity : AppCompatActivity() {
             atan2((cy - by).toDouble(), (cx - bx).toDouble()) -
                     atan2((ay - by).toDouble(), (ax - bx).toDouble())
         )
-        var result = abs(angle)
-        if (result > 180) result = 360 - result
-        return result
+        val result = abs(angle)
+        return if (result > 180) 360 - result else result
     }
 
     private fun hasCameraPermission(): Boolean =
@@ -263,17 +249,4 @@ class MainActivity : AppCompatActivity() {
             this,
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
-
-    override fun onStop() {
-        super.onStop()
-        encerrarCamera()
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        encerrarCamera()
-        cameraExecutor.shutdown()
-        poseLandmarker?.close()
-        toneGenerator.release()
-    }
 }

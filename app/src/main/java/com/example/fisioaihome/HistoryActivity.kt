@@ -5,9 +5,9 @@ import android.widget.Button
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.lifecycle.lifecycleScope
 import com.example.fisioaihome.data.AppDatabase
 import com.example.fisioaihome.data.SessionAdapter
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -38,27 +38,24 @@ class HistoryActivity : AppCompatActivity() {
     }
 
     private fun carregarHistorico() {
-        CoroutineScope(Dispatchers.IO).launch {
-            val sessions =
+        lifecycleScope.launch {
+            val sessions = withContext(Dispatchers.IO) {
                 AppDatabase.getDatabase(this@HistoryActivity)
                     .sessionDao()
                     .getAllSessions()
-
-            withContext(Dispatchers.Main) {
-                adapter.submitList(sessions)
             }
+            adapter.submitList(sessions)
         }
     }
 
     private fun limparHistorico() {
-        CoroutineScope(Dispatchers.IO).launch {
-            AppDatabase.getDatabase(this@HistoryActivity)
-                .sessionDao()
-                .deleteAll()
-
-            withContext(Dispatchers.Main) {
-                adapter.submitList(emptyList())
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                AppDatabase.getDatabase(this@HistoryActivity)
+                    .sessionDao()
+                    .deleteAll()
             }
+            adapter.submitList(emptyList())
         }
     }
 }
