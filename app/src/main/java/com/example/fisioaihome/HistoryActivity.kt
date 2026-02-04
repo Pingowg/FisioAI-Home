@@ -5,57 +5,31 @@ import android.widget.Button
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import androidx.lifecycle.lifecycleScope
-import com.example.fisioaihome.data.AppDatabase
-import com.example.fisioaihome.data.SessionAdapter
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class HistoryActivity : AppCompatActivity() {
 
-    private lateinit var recyclerView: RecyclerView
-    private lateinit var btnClear: Button
-    private lateinit var adapter: SessionAdapter
+    private lateinit var recyclerSessions: RecyclerView
+    private lateinit var btnBack: Button   // ✅ BUTTON NORMAL
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_history)
 
-        recyclerView = findViewById(R.id.recyclerHistory)
-        btnClear = findViewById(R.id.btnClearHistory)
+        btnBack = findViewById(R.id.btnBack)
+        recyclerSessions = findViewById(R.id.recyclerSessions)
 
-        adapter = SessionAdapter()
+        recyclerSessions.layoutManager = LinearLayoutManager(this)
 
-        recyclerView.layoutManager = LinearLayoutManager(this)
-        recyclerView.adapter = adapter
+        recyclerSessions.adapter = HistoryAdapter(
+            listOf(
+                "Sessão 01 - 12 movimentos",
+                "Sessão 02 - 18 movimentos",
+                "Sessão 03 - 25 movimentos"
+            )
+        )
 
-        carregarHistorico()
-
-        btnClear.setOnClickListener {
-            limparHistorico()
-        }
-    }
-
-    private fun carregarHistorico() {
-        lifecycleScope.launch {
-            val sessions = withContext(Dispatchers.IO) {
-                AppDatabase.getDatabase(this@HistoryActivity)
-                    .sessionDao()
-                    .getAllSessions()
-            }
-            adapter.submitList(sessions)
-        }
-    }
-
-    private fun limparHistorico() {
-        lifecycleScope.launch {
-            withContext(Dispatchers.IO) {
-                AppDatabase.getDatabase(this@HistoryActivity)
-                    .sessionDao()
-                    .deleteAll()
-            }
-            adapter.submitList(emptyList())
+        btnBack.setOnClickListener {
+            finish()
         }
     }
 }

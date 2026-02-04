@@ -9,4 +9,8 @@
     <string name="end_session">Encerrar sessão</string>
     <string name="open_history">Histórico</string>
 
+    <!-- NOVAS STRINGS (layout profissional) -->
+    <string name="movimentos_zero">Movimentos: 0</string>
+    <string name="exercicio_demo">Demonstração do exercício</string>
+
 </resources>

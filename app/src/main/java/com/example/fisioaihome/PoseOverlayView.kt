@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.util.AttributeSet
 import android.view.View
+import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
 
 class PoseOverlayView @JvmOverloads constructor(
@@ -13,91 +14,114 @@ class PoseOverlayView @JvmOverloads constructor(
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
 
-    private var results: PoseLandmarkerResult? = null
-    private var isFrontCamera: Boolean = false
+    private var poseResult: PoseLandmarkerResult? = null
+    private var isFrontCamera: Boolean = true
 
-    private val pointPaint = Paint().apply {
-        color = Color.GREEN
-        style = Paint.Style.FILL
-        strokeWidth = 10f
-        isAntiAlias = true
+    private val pointPaint: Paint
+    private val linePaint: Paint
+
+    init {
+        // 🔹 PONTOS (landmarks)
+        pointPaint = Paint().apply {
+            color = Color.GREEN
+            style = Paint.Style.FILL
+            strokeWidth = 8f
+            isAntiAlias = true
+        }
+
+        // 🔹 LINHAS (conexões)
+        linePaint = Paint().apply {
+            color = Color.GREEN
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+            isAntiAlias = true
+        }
     }
 
-    private val linePaint = Paint().apply {
-        color = Color.GREEN
-        style = Paint.Style.STROKE
-        strokeWidth = 6f
-        isAntiAlias = true
-    }
+    // ===================== PUBLIC =====================
 
     fun setResults(
         result: PoseLandmarkerResult,
         isFrontCamera: Boolean
     ) {
-        this.results = result
+        this.poseResult = result
         this.isFrontCamera = isFrontCamera
         invalidate()
     }
 
+    fun clear() {
+        poseResult = null
+        invalidate()
+    }
+
+    // ===================== DRAW =====================
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
-        val result = results ?: return
-        if (result.landmarks().isEmpty()) return
+        val result = poseResult ?: return
+        val landmarks = result.landmarks()
+        if (landmarks.isEmpty()) return
 
-        val landmarks = result.landmarks()[0]
+        val poseLandmarks = landmarks[0]
 
-        // Desenha pontos
-        for (landmark in landmarks) {
-            val x = mapX(landmark.x())
-            val y = landmark.y() * height
-            canvas.drawCircle(x, y, 8f, pointPaint)
+        // 🔹 Desenha pontos
+        for (landmark in poseLandmarks) {
+            val x = translateX(landmark.x())
+            val y = translateY(landmark.y())
+            canvas.drawCircle(x, y, 6f, pointPaint)
         }
 
-        // Conexões principais do corpo
-        drawLine(canvas, landmarks, 11, 13) // Ombro E - Cotovelo E
-        drawLine(canvas, landmarks, 13, 15) // Cotovelo E - Pulso E
-
-        drawLine(canvas, landmarks, 12, 14) // Ombro D - Cotovelo D
-        drawLine(canvas, landmarks, 14, 16) // Cotovelo D - Pulso D
-
-        drawLine(canvas, landmarks, 11, 12) // Ombros
-        drawLine(canvas, landmarks, 11, 23) // Tronco E
-        drawLine(canvas, landmarks, 12, 24) // Tronco D
-        drawLine(canvas, landmarks, 23, 24) // Quadris
-
-        drawLine(canvas, landmarks, 23, 25) // Quadril E - Joelho E
-        drawLine(canvas, landmarks, 25, 27) // Joelho E - Tornozelo E
-
-        drawLine(canvas, landmarks, 24, 26) // Quadril D - Joelho D
-        drawLine(canvas, landmarks, 26, 28) // Joelho D - Tornozelo D
+        // 🔹 Desenha conexões
+        drawConnections(canvas, poseLandmarks)
     }
 
-    private fun drawLine(
-        canvas: Canvas,
-        landmarks: List<com.google.mediapipe.tasks.components.containers.NormalizedLandmark>,
-        start: Int,
-        end: Int
-    ) {
-        val startX = mapX(landmarks[start].x())
-        val startY = landmarks[start].y() * height
-        val endX = mapX(landmarks[end].x())
-        val endY = landmarks[end].y() * height
+    // ===================== HELPERS =====================
 
-        canvas.drawLine(
-            startX,
-            startY,
-            endX,
-            endY,
-            linePaint
-        )
-    }
-
-    private fun mapX(x: Float): Float {
+    private fun translateX(x: Float): Float {
         return if (isFrontCamera) {
-            (1f - x) * width
+            width - x * width
         } else {
             x * width
         }
+    }
+
+    private fun translateY(y: Float): Float {
+        return y * height
+    }
+
+    private fun drawConnections(
+        canvas: Canvas,
+        lm: List<NormalizedLandmark>
+    ) {
+
+        fun line(a: Int, b: Int) {
+            if (a >= lm.size || b >= lm.size) return
+
+            val x1 = translateX(lm[a].x())
+            val y1 = translateY(lm[a].y())
+            val x2 = translateX(lm[b].x())
+            val y2 = translateY(lm[b].y())
+
+            canvas.drawLine(x1, y1, x2, y2, linePaint)
+        }
+
+        // Tronco
+        line(11, 12)
+        line(11, 23)
+        line(12, 24)
+        line(23, 24)
+
+        // Braços
+        line(11, 13)
+        line(13, 15)
+        line(12, 14)
+        line(14, 16)
+
+        // Pernas
+        line(23, 25)
+        line(25, 27)
+        line(24, 26)
+        line(26, 28)
     }
 }
